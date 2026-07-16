@@ -1,0 +1,1050 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LLM vs gzip — text compression</title>
+
+  <!-- React + Babel from CDN (no build step). -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    // Force the CLASSIC JSX runtime: compile <jsx/> to React.createElement (using
+    // the UMD React global) instead of the automatic runtime, which would emit a
+    // bare `import ... from "react/jsx-runtime"` that a browser can't resolve.
+    Babel.registerPreset('react-classic', {
+      presets: [[Babel.availablePresets['react'], { runtime: 'classic' }]],
+    });
+  </script>
+
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0; padding: 2rem 1rem; background: #fafafa; color: #1a1a1a;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #16181c; color: #e8e8e8; }
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+    .sub { opacity: .7; margin: 0 0 1.5rem; }
+    .intuition { border: 1px solid #d9dee5; border-radius: 12px; padding: 1.1rem 1.2rem; margin: 0 0 1.9rem; background: #fff; }
+    @media (prefers-color-scheme: dark) { .intuition { background: #1b1e24; border-color: #343a43; } }
+    .intuition h2 { font-size: 1.1rem; margin: 0 0 .35rem; }
+    .itabs { display: flex; gap: .4rem; flex-wrap: wrap; margin: .8rem 0 .25rem; }
+    .itab { background: #eef1f5; color: inherit; font-weight: 600; font-size: 13px; padding: .4rem .8rem; border-radius: 7px; }
+    @media (prefers-color-scheme: dark) { .itab { background: #2a2f37; } }
+    .itab.active { background: #2563eb; color: #fff; }
+    .iblurb { font-size: 13.5px; margin: .55rem 0 1rem; min-height: 3em; }
+    .istep { margin: .7rem 0 1.05rem; }
+    .istep-head { font-size: 12.5px; opacity: .85; margin-bottom: .3rem; }
+    .actual { color: #2563eb; font-weight: 700; }
+    .ibar { display: flex; height: 34px; border-radius: 6px; overflow: hidden; background: #e3e3e3; }
+    .iseg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 10.5px;
+      color: #4b5563; background: #d7dbe0; border-right: 1px solid #fff; overflow: hidden; white-space: nowrap; }
+    @media (prefers-color-scheme: dark) { .iseg { color: #c3c8d0; background: #3a4048; border-right-color: #1b1e24; } }
+    .iseg.hit { background: #2563eb; color: #fff; font-weight: 700; position: relative; z-index: 1; min-width: 5px; box-shadow: 0 0 0 1px #1e3a8a inset; }
+    .iseg.bet { background: #f59e0b; color: #3a2a00; font-weight: 700; }
+    .istep-foot { font-size: 12.5px; margin-top: .35rem; }
+    .itotal { font-size: 14px; margin-top: .5rem; padding-top: .6rem; border-top: 1px solid #e3e3e3; }
+    @media (prefers-color-scheme: dark) { .itotal { border-top-color: #343a43; } }
+    .icompare { display: flex; gap: .6rem; margin-top: .85rem; }
+    .icompare-item { flex: 1; text-align: center; padding: .5rem; border-radius: 8px; background: #f2f4f7; }
+    @media (prefers-color-scheme: dark) { .icompare-item { background: #22262d; } }
+    .icompare-item.active { outline: 2px solid #2563eb; }
+    .ic-label { font-size: 11px; opacity: .7; }
+    .ic-bits { font-size: 1.05rem; font-weight: 700; }
+    .gen-loop { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: 12px; margin: .6rem 0 1.1rem; }
+    .gen-stage { background: #eef1f5; border-radius: 6px; padding: .3rem .55rem; font-weight: 600; }
+    @media (prefers-color-scheme: dark) { .gen-stage { background: #2a2f37; } }
+    .gen-arrow { opacity: .5; font-weight: 700; }
+    .gen-label { font-size: 12px; font-weight: 600; opacity: .75; margin: .7rem 0 .3rem; }
+    .gen-ctx { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; padding: .6rem .7rem;
+      background: #f2f4f7; border-radius: 8px; min-height: 2.6rem; }
+    @media (prefers-color-scheme: dark) { .gen-ctx { background: #22262d; } }
+    .gen-tok { padding: .2rem .5rem; border-radius: 5px; font-size: 13px; }
+    .gen-tok.prompt { background: #c7d2fe; color: #1e3a8a; }
+    .gen-tok.out { background: #16a34a; color: #fff; font-weight: 600; }
+    @media (prefers-color-scheme: dark) { .gen-tok.prompt { background: #31406b; color: #c7d2fe; } }
+    .gen-cursor { animation: blink 1s steps(2) infinite; font-weight: 700; opacity: .6; }
+    @keyframes blink { 50% { opacity: 0; } }
+    .gen-row { display: grid; grid-template-columns: 74px 1fr 40px auto; align-items: center; gap: .5rem; padding: .16rem 0; }
+    .gen-name { font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .gen-track { background: #e3e3e3; border-radius: 4px; height: 18px; overflow: hidden; }
+    @media (prefers-color-scheme: dark) { .gen-track { background: #2a2e35; } }
+    .gen-bar { height: 100%; background: #94a3b8; border-radius: 4px; }
+    .gen-row.picked .gen-bar { background: #16a34a; }
+    .gen-pct { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; opacity: .8; }
+    .gen-flag { font-size: 11px; color: #16a34a; font-weight: 700; white-space: nowrap; }
+    .gen-done { margin-top: .4rem; font-size: 14px; }
+    .gen-final { margin-top: .5rem; font-size: 1.05rem; }
+    .gen-tok.cmp-done { background: #2563eb; color: #fff; font-weight: 600; }
+    .gen-tok.cmp-cur { outline: 2px solid #2563eb; background: #dbeafe; color: #1e3a8a; font-weight: 700; }
+    .gen-tok.cmp-future { background: #e5e7eb; color: #8b93a1; }
+    @media (prefers-color-scheme: dark) {
+      .gen-tok.cmp-cur { background: #1e3357; color: #dbeafe; }
+      .gen-tok.cmp-future { background: #2a2e35; color: #6b7280; }
+    }
+    .gen-row.hitc .gen-bar { background: #2563eb; }
+    .gen-flag.bits { color: #2563eb; white-space: normal; }
+    .gen-flag.guess { color: #f59e0b; font-weight: 700; }
+    .sg-rows { margin-top: .7rem; }
+    .sg-row { display: grid; grid-template-columns: 40px 152px 1fr 58px; align-items: center; gap: .7rem; padding: .38rem 0; }
+    .sg-emoji { font-size: 25px; text-align: center; line-height: 1; }
+    .sg-label { font-size: 13px; font-weight: 600; line-height: 1.25; }
+    .sg-sub { font-size: 11px; font-weight: 400; opacity: .65; }
+    .sg-track { background: #e3e3e3; border-radius: 5px; height: 20px; overflow: hidden; }
+    @media (prefers-color-scheme: dark) { .sg-track { background: #2a2e35; } }
+    .sg-bar { height: 100%; border-radius: 5px; }
+    .sg-bits { font-size: 13px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    textarea {
+      width: 100%; min-height: 160px; padding: .75rem; border-radius: 8px;
+      border: 1px solid #ccc; font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; background: #fff; color: inherit; resize: vertical;
+    }
+    @media (prefers-color-scheme: dark) {
+      textarea { background: #1f2228; border-color: #3a3f47; }
+    }
+    .row { display: flex; gap: .75rem; align-items: center; margin: .75rem 0; flex-wrap: wrap; }
+    button {
+      font: inherit; font-weight: 600; padding: .55rem 1.2rem; border-radius: 8px;
+      border: none; background: #2563eb; color: #fff; cursor: pointer;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    .muted { opacity: .65; font-size: 13px; }
+    .progress { height: 10px; background: #e3e3e3; border-radius: 6px; overflow: hidden; margin-top: .5rem; }
+    @media (prefers-color-scheme: dark) { .progress { background: #2a2e35; } }
+    .progress > div { height: 100%; background: #2563eb; transition: width .2s; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1.5rem; }
+    @media (max-width: 560px) { .cards { grid-template-columns: 1fr; } }
+    .card { border: 1px solid #ddd; border-radius: 10px; padding: 1rem; background: #fff; }
+    @media (prefers-color-scheme: dark) { .card { background: #1f2228; border-color: #3a3f47; } }
+    .card.win { border-color: #16a34a; box-shadow: 0 0 0 2px #16a34a33; }
+    .card h3 { margin: 0 0 .5rem; font-size: 1rem; }
+    .badge { font-size: 11px; font-weight: 700; color: #16a34a; margin-left: .4rem; }
+    .big { font-size: 1.8rem; font-weight: 700; line-height: 1.1; }
+    .big small { font-size: .9rem; font-weight: 400; opacity: .7; }
+    table { width: 100%; border-collapse: collapse; margin-top: .6rem; font-size: 13px; }
+    td { padding: .2rem 0; }
+    td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .bars { margin-top: 1.5rem; }
+    .bar-row { display: grid; grid-template-columns: 60px 1fr auto; gap: .6rem; align-items: center; margin: .4rem 0; }
+    .bar-track { background: #e3e3e3; border-radius: 5px; height: 26px; overflow: hidden; }
+    @media (prefers-color-scheme: dark) { .bar-track { background: #2a2e35; } }
+    .bar-fill { height: 100%; border-radius: 5px; display: flex; align-items: center;
+      justify-content: flex-end; padding-right: 8px; color: #fff; font-size: 12px; font-weight: 600;
+      transition: width .4s; white-space: nowrap; }
+    .bar-fill.llm { background: #2563eb; }
+    .bar-fill.gzip { background: #a855f7; }
+    .note { margin-top: 1.75rem; padding: .9rem 1rem; border-radius: 8px;
+      background: #eef2ff; border: 1px solid #c7d2fe; font-size: 13px; }
+    @media (prefers-color-scheme: dark) { .note { background: #1e2536; border-color: #33406b; } }
+    .truecost { margin-top: 2.25rem; }
+    .truecost h2 { font-size: 1.15rem; margin: 0 0 .25rem; }
+    .logwrap { position: relative; margin-top: 1.25rem; padding-bottom: 1.4rem; }
+    .grid-line { position: absolute; top: 0; bottom: 1.4rem; width: 1px; background: #00000018; }
+    @media (prefers-color-scheme: dark) { .grid-line { background: #ffffff1f; } }
+    .grid-label { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 10px;
+      opacity: .55; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .tc-barlabel { font-size: 12px; font-weight: 600; margin: .5rem 0 .15rem; }
+    .tc-track { height: 30px; display: flex; border-radius: 5px; overflow: hidden; background: #e3e3e3; }
+    @media (prefers-color-scheme: dark) { .tc-track { background: #2a2e35; } }
+    .tc-seg { height: 100%; display: flex; align-items: center; justify-content: flex-start;
+      padding-left: 6px; font-size: 11px; font-weight: 600; color: #fff; overflow: hidden; white-space: nowrap;
+      transition: width .4s; }
+    .tc-seg.payload { background: #2563eb; }
+    .tc-seg.gzpayload { background: #a855f7; }
+    .tc-seg.model { background: #f59e0b; }
+    .tc-legend { display: flex; gap: 1.1rem; flex-wrap: wrap; font-size: 12px; margin-top: .6rem; }
+    .tc-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+    .swatch { width: 11px; height: 11px; border-radius: 2px; display: inline-block; flex: none; }
+    .multiplier { font-size: 1.05rem; font-weight: 700; margin: 1.1rem 0 .3rem; }
+    .multiplier b { color: #f59e0b; }
+    .tchart { width: 100%; height: auto; margin-top: 1rem; display: block; }
+    .tc-grid { stroke: #00000012; stroke-width: 1; }
+    @media (prefers-color-scheme: dark) { .tc-grid { stroke: #ffffff14; } }
+    .tc-tick { fill: currentColor; opacity: .55; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .tc-axis { fill: currentColor; opacity: .7; font-size: 12px; font-weight: 600; }
+    .tc-ref { stroke: #9ca3af; stroke-width: 1; stroke-dasharray: 4 3; }
+    .tc-reflabel { fill: #9ca3af; font-size: 11px; }
+    .tc-line { fill: none; stroke: #2563eb; stroke-width: 2.5; }
+    .tc-dot { fill: #2563eb; }
+    .tc-min { fill: #16a34a; }
+    .tc-minlabel { fill: #16a34a; font-size: 12px; font-weight: 700; }
+    .err { color: #dc2626; margin-top: .5rem; font-size: 13px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react-classic">
+// ===========================================================================
+//  ARITHMETIC CODER — copied VERBATIM from the starter compress.js.
+//  This is the tested, correct integer range coder. Nothing here changes when
+//  we swap the toy model for GPT-2 — only Model.predict() (below) is replaced.
+//
+//  Footgun note: PREC=32 keeps all interval arithmetic under 2^53, so plain
+//  JS doubles hold every product exactly. Do NOT widen PREC or TOTAL_BITS past
+//  that budget (range·TOTAL ≈ 2^32·2^16 = 2^48 < 2^53).
+// ===========================================================================
+const TOTAL_BITS = 16;          // frequencies live in [0, 2^16)
+const TOTAL = 1 << TOTAL_BITS;
+
+const PREC = 32;
+const TOP = 2 ** PREC;
+const HALF = TOP / 2, QUARTER = TOP / 4, THREEQ = 3 * QUARTER;
+
+class Encoder {
+  constructor() { this.low = 0; this.high = TOP - 1; this.pending = 0; this.bits = []; }
+  _emit(b) { this.bits.push(b); while (this.pending > 0) { this.bits.push(b ^ 1); this.pending--; } }
+  encode(freqs, sym) {
+    // cumulative frequency below `sym`, and the symbol's own frequency
+    let cumLow = 0; for (let i = 0; i < sym; i++) cumLow += freqs[i];
+    const f = freqs[sym];
+    const range = this.high - this.low + 1;
+    this.high = this.low + Math.floor(range * (cumLow + f) / TOTAL) - 1;
+    this.low  = this.low + Math.floor(range * cumLow / TOTAL);
+    for (;;) {
+      if (this.high < HALF) { this._emit(0); }
+      else if (this.low >= HALF) { this._emit(1); this.low -= HALF; this.high -= HALF; }
+      else if (this.low >= QUARTER && this.high < THREEQ) { this.pending++; this.low -= QUARTER; this.high -= QUARTER; }
+      else break;
+      this.low *= 2; this.high = this.high * 2 + 1;
+    }
+  }
+  finish() { this.pending++; this._emit(this.low < QUARTER ? 0 : 1); return this.bits; }
+}
+
+// ===========================================================================
+//  THE MODEL — GPT-2 replaces the toy adaptive model.
+//
+//  Same contract as before: for each position, produce integer frequencies
+//  summing to TOTAL, and hand (freqs, actualToken) to the coder. The only
+//  difference is where the distribution comes from: GPT-2's softmax instead of
+//  learned byte counts.
+// ===========================================================================
+
+// Easy to swap for a lighter model, e.g. 'Xenova/distilgpt2' (~half the size).
+const MODEL_ID = 'Xenova/gpt2';
+const TRANSFORMERS_CDN = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+
+// GPT-2's context window is 1024 positions; we also cap for speed/memory since
+// one forward pass materializes a [seqLen × 50257] float logits tensor.
+const MAX_TOKENS = 256;
+
+// Temperatures to sweep for the "does temperature help?" experiment. T<1 sharpens
+// the distribution, T=1 is the raw model, T>1 flattens it.
+const TEMPS = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+
+// Used only if we can't measure the real download (e.g. model already cached by
+// a previous session so no progress events fire, and cross-origin resource
+// timing is blocked). The UI flags the number as estimated when this is used.
+const MODEL_FALLBACK_BYTES = 250 * 1024 * 1024;
+
+// Fallback: sum the actual bytes the browser fetched for the model files.
+// (encodedBodySize is 0 for cross-origin responses without Timing-Allow-Origin,
+// which is why the progress-callback total is our primary source.)
+function measureModelBytesFromTiming() {
+  try {
+    let sum = 0;
+    for (const e of performance.getEntriesByType('resource')) {
+      if (/huggingface|\/Xenova\/|\.onnx($|\?)/.test(e.name)) {
+        sum += e.encodedBodySize || e.transferSize || 0;
+      }
+    }
+    return sum;
+  } catch (_) { return 0; }
+}
+
+// Numerically-stable softmax over one logits row (Float32 view) -> Float64Array.
+function softmax(row, vocab) {
+  let max = -Infinity;
+  for (let i = 0; i < vocab; i++) if (row[i] > max) max = row[i];
+  const out = new Float64Array(vocab);
+  let sum = 0;
+  for (let i = 0; i < vocab; i++) { const e = Math.exp(row[i] - max); out[i] = e; sum += e; }
+  for (let i = 0; i < vocab; i++) out[i] /= sum;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+//  DETERMINISTIC FLOAT -> INTEGER QUANTIZATION
+//
+//  We turn the softmax floats into integer frequencies that sum to EXACTLY
+//  TOTAL (2^16), the way the coder requires. The method is a running-cumulative
+//  scan (identical in spirit to the starter's Model.predict):
+//
+//      running += prob[i];              // exact float partial sum
+//      next = floor(running / sum * TOTAL);
+//      freq[i] = next - acc;  acc = next;
+//
+//  Because `acc` only ever advances to the floor of the *cumulative* mass, the
+//  freqs telescope to exactly TOTAL (the final `running == sum`, so the last
+//  `next` is floor(TOTAL) = TOTAL). It depends only on the probability vector —
+//  never on the actual token — so it is fully deterministic and would produce
+//  byte-identical tables on a decode pass given the same logits.
+//
+//  Unlike the toy model we do NOT floor every symbol to >= 1: with a 50257-word
+//  vocabulary that would burn 50257/65536 ≈ 77% of the range on a uniform floor
+//  and wreck the ratio. Instead most tail tokens quantize to 0, so the true
+//  token keeps a share close to its real probability (near -log2(p) bits).
+// ---------------------------------------------------------------------------
+function quantize(probs, vocab) {
+  let sum = 0;
+  for (let i = 0; i < vocab; i++) sum += probs[i];
+  const freqs = new Uint32Array(vocab);
+  let acc = 0, running = 0;
+  for (let i = 0; i < vocab; i++) {
+    running += probs[i];
+    const next = Math.floor(running / sum * TOTAL);
+    freqs[i] = next - acc;
+    acc = next;
+  }
+  return freqs; // sums to exactly TOTAL
+}
+
+// TEMPERATURE SWEEP — the information-theoretic cost (cross-entropy) of coding
+// each actual token at several temperatures, reusing the SAME logits (no extra
+// model runs). Temperature divides the logits before softmax; the cost is still
+// −log2 of the probability the reshaped distribution assigns to the token that
+// ACTUALLY occurred. This is the pure "bits needed"; arithmetic coding achieves
+// it to within a fraction of a bit (and isn't distorted by our 2^16 quantizer).
+function temperatureSweep(tokens, logits, vocab, temps, charCount) {
+  const totals = temps.map(() => 0);
+  for (let i = 0; i < tokens.length; i++) {
+    const off = i * vocab, tok = tokens[i];
+    let max = -Infinity;
+    for (let j = 0; j < vocab; j++) { const v = logits[off + j]; if (v > max) max = v; }
+    for (let t = 0; t < temps.length; t++) {
+      const T = temps[t];
+      let sum = 0;
+      for (let j = 0; j < vocab; j++) sum += Math.exp((logits[off + j] - max) / T);
+      const p = Math.exp((logits[off + tok] - max) / T) / sum;
+      totals[t] += -Math.log2(Math.max(p, 1e-12));
+    }
+  }
+  return temps.map((T, t) => ({ T, bits: totals[t], bitsPerChar: totals[t] / charCount }));
+}
+
+// Compress token ids against GPT-2's predictions. `logits` is the flat Float32
+// data of the [1, seqLen, vocab] tensor from one forward pass over
+// [BOS, t0, …, t_{n-2}]; row i predicts token i.
+function llmCompress(tokens, logits, vocab) {
+  const enc = new Encoder();
+  let idealBits = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const row = logits.subarray(i * vocab, (i + 1) * vocab);
+    const probs = softmax(row, vocab);
+    const freqs = quantize(probs, vocab);
+    const t = tokens[i];
+
+    // Safety clamp: the coder needs freqs[t] >= 1 or the interval collapses.
+    // A token whose real probability is < 1/TOTAL quantizes to 0; we lend it one
+    // unit from the current argmax. This is the sole token-dependent step and is
+    // why we don't ship a decoder here (the app only encodes to measure size —
+    // decode is optional per spec). It fires only on genuinely surprising tokens.
+    if (freqs[t] === 0) {
+      let mi = 0, mv = freqs[0];
+      for (let j = 1; j < vocab; j++) if (freqs[j] > mv) { mv = freqs[j]; mi = j; }
+      freqs[mi] -= 1; freqs[t] += 1;
+    }
+
+    idealBits += -Math.log2(Math.max(probs[t], 1e-12));
+    enc.encode(freqs, t);
+  }
+  return { bits: enc.finish().length, idealBits };
+}
+
+// ===========================================================================
+//  MODEL LOADING (lazy, cached) + gzip baseline
+// ===========================================================================
+let _pending = null;     // in-flight load promise (dedupe)
+let _cache = null;       // { tokenizer, model, Tensor, BOS }
+
+async function loadModel(onProgress) {
+  if (_cache) return _cache;
+  if (_pending) return _pending;
+  _pending = (async () => {
+    const { AutoTokenizer, AutoModelForCausalLM, Tensor, env } = await import(TRANSFORMERS_CDN);
+    env.allowLocalModels = false;   // fetch weights from the HuggingFace hub
+
+    // Record the Content-Length of every file transformers.js downloads so we
+    // can report the model's ACTUAL shipped size (config + tokenizer + the big
+    // .onnx weights), not a guess. `total` is constant per file across events.
+    const sizes = {};
+    const track = (data) => {
+      if (data && data.file && typeof data.total === 'number' && data.total > 0) {
+        sizes[data.file] = data.total;
+      }
+      if (onProgress) onProgress(data);
+    };
+
+    const tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, { progress_callback: track });
+    const model = await AutoModelForCausalLM.from_pretrained(MODEL_ID, { progress_callback: track });
+    const BOS = tokenizer.bos_token_id ?? 50256; // GPT-2 uses <|endoftext|> (50256)
+
+    let modelBytes = Object.values(sizes).reduce((a, b) => a + b, 0);
+    let modelBytesEstimated = false;
+    if (!modelBytes) modelBytes = measureModelBytesFromTiming();
+    if (!modelBytes) { modelBytes = MODEL_FALLBACK_BYTES; modelBytesEstimated = true; }
+
+    _cache = { tokenizer, model, Tensor, BOS, modelBytes, modelBytesEstimated };
+    return _cache;
+  })();
+  return _pending;
+}
+
+// Compression window: context starts at BOS, so to predict tokens[0..n-1] we
+// feed [BOS, tokens[0..n-2]] and read all n rows of logits from one pass.
+async function runLLM(text, onProgress) {
+  const { tokenizer, model, Tensor, BOS, modelBytes, modelBytesEstimated } = await loadModel(onProgress);
+
+  let tokens = tokenizer.encode(text);
+  const truncated = tokens.length > MAX_TOKENS;
+  if (truncated) tokens = tokens.slice(0, MAX_TOKENS);
+  // The text actually compared (both methods see the SAME string).
+  const effectiveText = truncated ? tokenizer.decode(tokens, { skip_special_tokens: true }) : text;
+
+  const inputIds = [BOS, ...tokens.slice(0, -1)];   // length n = tokens.length
+  const n = inputIds.length;
+  const input_ids = new Tensor('int64', BigInt64Array.from(inputIds.map((x) => BigInt(x))), [1, n]);
+  const attention_mask = new Tensor('int64', BigInt64Array.from(inputIds.map(() => 1n)), [1, n]);
+
+  const out = await model({ input_ids, attention_mask });
+  const vocab = out.logits.dims[2];
+  const logits = out.logits.data; // Float32Array, length n*vocab
+
+  const { bits, idealBits } = llmCompress(tokens, logits, vocab);
+  const sweep = temperatureSweep(tokens, logits, vocab, TEMPS, effectiveText.length);
+  return { bits, idealBits, tokenCount: tokens.length, effectiveText, truncated, modelBytes, modelBytesEstimated, sweep };
+}
+
+async function gzipBytes(text) {
+  const data = new TextEncoder().encode(text);
+  const stream = new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'));
+  const buf = await new Response(stream).arrayBuffer();
+  return buf.byteLength;
+}
+
+// ===========================================================================
+//  UI
+// ===========================================================================
+const { useState, useCallback } = React;
+
+const SAMPLE = `It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light, it was the season of Darkness. Language models turn out to be excellent compressors of natural language, because predicting the next word well is the same problem as coding it in few bits.`;
+
+function fmtBytes(b) {
+  if (b < 1024) return Math.round(b) + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB';
+  if (b < 1024 * 1024 * 1024) return (b / 1048576).toFixed(1) + ' MB';
+  return (b / 1073741824).toFixed(2) + ' GB';
+}
+
+function StatCard({ title, r, win, charCount }) {
+  const bytes = Math.ceil(r.bits / 8);
+  const originalBytes = r.originalBytes;
+  const ratio = (originalBytes / bytes).toFixed(2);
+  const bpc = (r.bits / charCount).toFixed(3);
+  return (
+    <div className={'card' + (win ? ' win' : '')}>
+      <h3>{title}{win && <span className="badge">SMALLER ✓</span>}</h3>
+      <div className="big">{r.bits.toLocaleString()} <small>bits</small></div>
+      <table>
+        <tbody>
+          <tr><td>Original</td><td>{fmtBytes(originalBytes)}</td></tr>
+          <tr><td>Compressed</td><td>{fmtBytes(bytes)}</td></tr>
+          <tr><td>Ratio</td><td>{ratio}×</td></tr>
+          <tr><td>Bits / char</td><td>{bpc}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Bars({ llm, gzip }) {
+  const max = Math.max(llm.bits, gzip.bits) || 1;
+  const rows = [
+    { label: 'GPT-2', cls: 'llm', bits: llm.bits },
+    { label: 'gzip', cls: 'gzip', bits: gzip.bits },
+  ];
+  return (
+    <div className="bars">
+      {rows.map((row) => (
+        <div className="bar-row" key={row.label}>
+          <span>{row.label}</span>
+          <div className="bar-track">
+            <div className={'bar-fill ' + row.cls} style={{ width: (100 * row.bits / max) + '%' }}>
+              {Math.ceil(row.bits / 8).toLocaleString()} B
+            </div>
+          </div>
+          <span className="muted">{row.bits.toLocaleString()} bits</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// "True cost" = what you must actually ship to DECODE the message: the
+// compressed payload PLUS the codec. For GPT-2 the codec is the whole model
+// (hundreds of MB); for gzip it's a few bytes of format overhead (its actual
+// decoder is built into every OS). The scale gap is ~10^6, so this uses a log
+// axis — each gridline is 10× the previous.
+function TrueCost({ llm, gzip }) {
+  const llmPayload = Math.ceil(llm.bits / 8);
+  const llmModel = llm.modelBytes;
+  const llmTotal = llmPayload + llmModel;
+
+  const gzTotal = Math.ceil(gzip.bits / 8);
+  const gzOverhead = Math.min(gzip.overheadBytes, gzTotal);
+  const gzContent = Math.max(1, gzTotal - gzOverhead);
+
+  const maxTotal = Math.max(llmTotal, gzTotal);
+  const maxLog = Math.log10(maxTotal) || 1;
+  const pos = (v) => Math.log10(Math.max(v, 1)) / maxLog * 100; // % width on log axis
+
+  const ticks = [];
+  for (let k = 0; k <= Math.ceil(maxLog); k++) ticks.push(k);
+
+  const ratio = llmTotal / gzTotal;
+  const ratioStr = ratio >= 1e6
+    ? (ratio / 1e6).toFixed(ratio >= 1e7 ? 0 : 1) + ' million'
+    : Math.round(ratio).toLocaleString();
+
+  return (
+    <div className="truecost">
+      <h2>True cost: what you'd actually have to ship</h2>
+      <p className="muted">The bars above compare only the squished payload. But to <em>decode</em> GPT-2's
+        output, the recipient also needs the model. Log scale — each gridline is 10× the last.</p>
+
+      <div className="logwrap">
+        {ticks.map((k) => (
+          <React.Fragment key={k}>
+            <div className="grid-line" style={{ left: (k / maxLog * 100) + '%' }} />
+            <div className="grid-label" style={{ left: (k / maxLog * 100) + '%' }}>{fmtBytes(Math.pow(10, k))}</div>
+          </React.Fragment>
+        ))}
+
+        <div className="tc-barlabel">GPT-2</div>
+        <div className="tc-track">
+          <div className="tc-seg payload" style={{ width: pos(llmPayload) + '%' }}>{fmtBytes(llmPayload)}</div>
+          <div className="tc-seg model" style={{ width: (pos(llmTotal) - pos(llmPayload)) + '%' }}>+ model {fmtBytes(llmModel)}</div>
+        </div>
+
+        <div className="tc-barlabel">gzip</div>
+        <div className="tc-track">
+          <div className="tc-seg gzpayload" style={{ width: pos(gzContent) + '%' }}>{fmtBytes(gzTotal)}</div>
+          <div className="tc-seg model" style={{ width: (pos(gzTotal) - pos(gzContent)) + '%' }} title={'gzip overhead ' + fmtBytes(gzOverhead)} />
+        </div>
+      </div>
+
+      <div className="tc-legend">
+        <span><i className="swatch" style={{ background: '#2563eb' }} /> GPT-2 output</span>
+        <span><i className="swatch" style={{ background: '#a855f7' }} /> gzip output</span>
+        <span><i className="swatch" style={{ background: '#f59e0b' }} /> codec you must also ship (GPT-2 model / gzip overhead)</span>
+      </div>
+
+      <p className="multiplier">Shipping GPT-2 to decode this text costs <b>~{ratioStr}×</b> more than gzip
+        {llm.modelBytesEstimated ? ' (model size estimated)' : ''}.</p>
+      <p className="muted">gzip's decoder is a few kilobytes and ships with every OS and browser, so its true cost is
+        essentially just the payload. GPT-2's {fmtBytes(llmModel)} of weights are not — which is why nobody ships a
+        language model to compress a paragraph.</p>
+    </div>
+  );
+}
+
+// Line chart of bits/char vs temperature. Demonstrates that the coding cost is
+// minimized at (or very near) T=1 — the calibrated model — because cross-entropy
+// = entropy + KL(P‖Q) is smallest when the coding distribution Q matches reality.
+function TemperatureChart({ sweep }) {
+  const W = 720, H = 260, padL = 54, padR = 18, padT = 18, padB = 42;
+  const xs = sweep.map((p) => p.T), ys = sweep.map((p) => p.bitsPerChar);
+  const xmin = Math.min(...xs), xmax = Math.max(...xs);
+  const ymin0 = Math.min(...ys), ymax0 = Math.max(...ys);
+  const gap = (ymax0 - ymin0) * 0.18 || 0.1;
+  const ymin = Math.max(0, ymin0 - gap), ymax = ymax0 + gap;
+  const X = (t) => padL + (t - xmin) / (xmax - xmin) * (W - padL - padR);
+  const Y = (b) => H - padB - (b - ymin) / (ymax - ymin) * (H - padT - padB);
+
+  const line = sweep.map((p, i) => (i ? 'L' : 'M') + X(p.T).toFixed(1) + ' ' + Y(p.bitsPerChar).toFixed(1)).join(' ');
+  const minPt = sweep.reduce((a, b) => (b.bits < a.bits ? b : a));
+  const t1 = sweep.reduce((a, b) => (Math.abs(b.T - 1) < Math.abs(a.T - 1) ? b : a));
+  const savePct = (t1.bits - minPt.bits) / t1.bits * 100;
+
+  const xticks = [0.5, 1.0, 1.5, 2.0].filter((t) => t >= xmin - 1e-9 && t <= xmax + 1e-9);
+  const yticks = [0, 1, 2, 3].map((k) => ymin + (ymax - ymin) * k / 3);
+
+  let verdict;
+  if (Math.abs(minPt.T - 1) < 1e-6) {
+    verdict = <span>The cost bottoms out right at <b>T = 1</b> — GPT-2's raw distribution is already the best coder.
+      Both sharpening (T&lt;1) and flattening (T&gt;1) cost more bits, exactly as <em>cross-entropy = entropy + KL</em> predicts.</span>;
+  } else if (minPt.T < 1) {
+    verdict = <span>The minimum sits near <b>T = {minPt.T}</b>: GPT-2 is slightly <em>under</em>-confident on this text, so a
+      touch of sharpening saves ~{savePct.toFixed(1)}% vs T=1 — but push T lower and confident-but-wrong tokens send the size back up.</span>;
+  } else {
+    verdict = <span>The minimum sits near <b>T = {minPt.T}</b>: GPT-2 is slightly <em>over</em>-confident on this text, so a
+      touch of flattening saves ~{savePct.toFixed(1)}% vs T=1 — but push T higher and spreading mass off the likely tokens costs more.</span>;
+  }
+
+  return (
+    <div className="truecost">
+      <h2>Experiment: does temperature help?</h2>
+      <p className="muted">Each point re-scores the <em>same</em> GPT-2 output at a different temperature — the model isn't
+        re-run. Lower T sharpens the distribution, higher T flattens it. Y-axis is the bits/char the coder would spend.</p>
+
+      <svg viewBox={`0 0 ${W} ${H}`} className="tchart" role="img" aria-label="bits per character versus temperature">
+        {yticks.map((b, i) => (
+          <g key={'y' + i}>
+            <line x1={padL} y1={Y(b)} x2={W - padR} y2={Y(b)} className="tc-grid" />
+            <text x={padL - 8} y={Y(b) + 4} textAnchor="end" className="tc-tick">{b.toFixed(2)}</text>
+          </g>
+        ))}
+        {xticks.map((t, i) => (
+          <text key={'x' + i} x={X(t)} y={H - padB + 18} textAnchor="middle" className="tc-tick">{t.toFixed(1)}</text>
+        ))}
+        {/* T = 1 reference line */}
+        <line x1={X(1)} y1={padT} x2={X(1)} y2={H - padB} className="tc-ref" />
+        <text x={X(1)} y={padT - 4} textAnchor="middle" className="tc-reflabel">T = 1 (raw model)</text>
+        {/* the curve */}
+        <path d={line} className="tc-line" />
+        {sweep.map((p, i) => <circle key={'p' + i} cx={X(p.T)} cy={Y(p.bitsPerChar)} r="2.5" className="tc-dot" />)}
+        {/* minimum marker */}
+        <circle cx={X(minPt.T)} cy={Y(minPt.bitsPerChar)} r="5" className="tc-min" />
+        <text x={X(minPt.T)} y={Y(minPt.bitsPerChar) - 10} textAnchor="middle" className="tc-minlabel">
+          min {minPt.bitsPerChar.toFixed(2)} @ T={minPt.T}
+        </text>
+        {/* axis titles */}
+        <text x={(padL + W - padR) / 2} y={H - 6} textAnchor="middle" className="tc-axis">temperature (T)</text>
+        <text x={14} y={(padT + H - padB) / 2} textAnchor="middle" className="tc-axis"
+          transform={`rotate(-90 14 ${(padT + H - padB) / 2})`}>bits / char</text>
+      </svg>
+
+      <p className="multiplier" style={{ fontSize: '1rem' }}>{verdict}</p>
+      <p className="muted">This is the KL argument made visible: confidence only pays off when the model is <em>right</em>.
+        Temperature can tighten the distribution all it likes, but the bill is summed over the tokens that actually
+        occur — so sharpening a wrong-but-confident guess makes the true token more expensive, not less.</p>
+    </div>
+  );
+}
+
+// Standalone teaching diagram of ordinary text GENERATION (hand-picked numbers,
+// NOT the real model). Step through the autoregressive loop one token at a time:
+// context → predict a distribution → sample a token → append → repeat.
+function Generation() {
+  const [step, setStep] = useState(0);
+  const PROMPT = ['The', 'weather', 'today', 'is'];
+  const GEN = [
+    { token: 'sunny', dist: [['sunny', 0.45], ['cloudy', 0.25], ['cold', 0.15], ['nice', 0.10], ['raining', 0.05]] },
+    { token: 'and', dist: [['and', 0.40], ['with', 0.20], ['today', 0.15], ['.', 0.15], ['but', 0.10]] },
+    { token: 'warm', dist: [['warm', 0.50], ['clear', 0.20], ['bright', 0.15], ['humid', 0.10], ['dry', 0.05]] },
+    { token: '.', dist: [['.', 0.60], ['with', 0.15], ['today', 0.15], ['outside', 0.10]] },
+  ];
+  const N = GEN.length;
+  const done = step >= N;
+  const current = done ? null : GEN[step];
+  const finalText = [...PROMPT, ...GEN.map((g) => g.token)].join(' ').replace(' .', '.');
+  const show = (t) => (t === '.' ? '“.”' : t);
+
+  return (
+    <div className="intuition gen">
+      <h2>How generation works — prompt in, tokens out</h2>
+      <p className="muted">Hand-picked numbers, not the real model. This is the loop behind <em>every</em> LLM
+        response. Click through it one token at a time.</p>
+
+      <div className="gen-loop">
+        <span className="gen-stage">1 · Context</span><span className="gen-arrow">→</span>
+        <span className="gen-stage">2 · Predict a distribution</span><span className="gen-arrow">→</span>
+        <span className="gen-stage">3 · Sample a token</span><span className="gen-arrow">→</span>
+        <span className="gen-stage">4 · Append it</span><span className="gen-arrow">⟳ repeat</span>
+      </div>
+
+      <div className="gen-label">Context so far <span style={{ fontWeight: 400 }}>(purple = your prompt, green = what the model generated)</span></div>
+      <div className="gen-ctx">
+        {PROMPT.map((t, i) => <span key={'p' + i} className="gen-tok prompt">{t}</span>)}
+        {GEN.slice(0, step).map((g, i) => <span key={'g' + i} className="gen-tok out">{g.token}</span>)}
+        {!done && <span className="gen-cursor">▮</span>}
+      </div>
+
+      {!done ? (
+        <div>
+          <div className="gen-label">Step {step + 1}: the model's probability distribution for the next token</div>
+          <div className="gen-dist">
+            {current.dist.map(([tok, p]) => {
+              const picked = tok === current.token;
+              return (
+                <div key={tok} className={'gen-row' + (picked ? ' picked' : '')}>
+                  <span className="gen-name">{show(tok)}</span>
+                  <div className="gen-track"><div className="gen-bar" style={{ width: (p * 100) + '%' }} /></div>
+                  <span className="gen-pct">{(p * 100).toFixed(0)}%</span>
+                  <span className="gen-flag">{picked ? '◀ sampled' : ''}</span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="muted" style={{ marginTop: '.6rem' }}>The model doesn't “know” the next word — it proposes these odds, then
+            <b> rolls a weighted die</b>: tall bars are likely to be drawn, short bars occasionally win (that's where variety comes from).
+            <b> Temperature</b> reshapes these bars before the roll — lower = spikier (almost always the top bar), higher = flatter (more surprises).</p>
+        </div>
+      ) : (
+        <div className="gen-done">The model drew <span className="gen-tok out">.</span> — a natural stopping point — so the loop halts.
+          <div className="gen-final">Final output: <b>“{finalText}”</b></div>
+        </div>
+      )}
+
+      <div className="row" style={{ marginTop: '1rem' }}>
+        {!done
+          ? <button onClick={() => setStep(step + 1)}>▶ Sample {show(current.token)} &amp; append</button>
+          : <button onClick={() => setStep(0)}>↺ Start over</button>}
+        <span className="muted">{done ? 'Generation complete.' : `${step} of ${N} tokens generated`}</span>
+      </div>
+
+      <p className="muted" style={{ marginTop: '.85rem' }}>That's the whole loop: predict a distribution, sample one token, glue it on, feed
+        it all back in, repeat — one token at a time. <b>Compression (below) is this same loop with step 3 removed:</b> the next token isn't
+        sampled, it's read straight from your file — so instead of <em>picking</em>, we just pay −log₂ of the probability the model gave it.</p>
+    </div>
+  );
+}
+
+// Standalone teaching diagram of LLM COMPRESSION (hand-picked numbers, NOT the
+// real model). The twin of Generation: same context→predict loop, but the text
+// is already known (it's the file), so instead of SAMPLING a token we READ the
+// real next token and PAY −log2(probability the model gave it) in bits.
+function Compression() {
+  const [step, setStep] = useState(0);
+  // Whimsical, hard-to-predict sentence so the model is WRONG on several tokens.
+  // Each step: the real token, and the model's (descending) distribution over a
+  // handful of candidates. Sometimes the real token is the top bar (cheap),
+  // sometimes a runner-up (moderate), sometimes a tiny sliver while the model
+  // bet big on the wrong word (confident-but-wrong → expensive).
+  const FILE = [
+    { token: 'the', dist: [['the', 0.5], ['a', 0.2], ['I', 0.1], ['we', 0.1], ['it', 0.1]] },
+    { token: 'cat', dist: [['dog', 0.35], ['cat', 0.25], ['car', 0.15], ['sun', 0.15], ['sky', 0.10]] },
+    { token: 'sat', dist: [['sat', 0.5], ['ran', 0.2], ['ate', 0.15], ['slept', 0.1], ['hissed', 0.05]] },
+    { token: 'on', dist: [['down', 0.45], ['on', 0.30], ['there', 0.15], ['still', 0.06], ['quietly', 0.04]] },
+    { token: 'a', dist: [['the', 0.50], ['a', 0.30], ['its', 0.10], ['my', 0.06], ['top', 0.04]] },
+    { token: 'llama', dist: [['mat', 0.70], ['chair', 0.15], ['rug', 0.08], ['bed', 0.05], ['llama', 0.02]] },
+  ];
+  const N = FILE.length;
+  const done = step >= N;
+  const current = done ? null : FILE[step];
+  const probOf = (f) => f.dist.find(([t]) => t === f.token)[1];
+  const bitsOf = (f) => -Math.log2(probOf(f));
+  const topTok = (f) => f.dist.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  const wrong = current && topTok(current) !== current.token;
+  const spent = FILE.slice(0, step).reduce((s, f) => s + bitsOf(f), 0);
+  const totalAll = FILE.reduce((s, f) => s + bitsOf(f), 0);
+  const curBits = current ? bitsOf(current) : 0;
+
+  return (
+    <div className="intuition gen">
+      <h2>How compression works — file in, bits out</h2>
+      <p className="muted">Hand-picked numbers, not the real model. Just like the illustration up top, each <b>bar is one prediction
+        step, exactly 100% wide</b>, split across the candidate words. <span style={{ color: '#2563eb', fontWeight: 700 }}>Blue</span> = the slice
+        the model gave the word that's <em>actually</em> next in the file; <span style={{ color: '#f59e0b', fontWeight: 700 }}>amber</span> = the word
+        it bet on when it guessed wrong; gray = everything else. Step through the whole file and watch the bits pile up.</p>
+
+      <div className="gen-label">The file we're compressing <span style={{ fontWeight: 400 }}>(blue = already encoded, outlined = encoding now, gray = not yet reached)</span></div>
+      <div className="gen-ctx">
+        {FILE.map((f, i) => {
+          const cls = 'gen-tok ' + (i < step ? 'cmp-done' : i === step ? 'cmp-cur' : 'cmp-future');
+          return <span key={i} className={cls}>{f.token}</span>;
+        })}
+      </div>
+
+      {!done ? (
+        <div className="istep" style={{ marginTop: '.8rem' }}>
+          <div className="istep-head">Step {step + 1} — context “{step === 0 ? '(start of file)' : FILE.slice(0, step).map((f) => f.token).join(' ')} …”
+            &nbsp;→&nbsp; real next word: <span className="actual">{current.token}</span>
+            {wrong && <span style={{ color: '#f59e0b', fontWeight: 700 }}> · but the model bet on “{topTok(current)}”</span>}</div>
+          <div className="ibar">
+            {current.dist.map(([tok, p]) => {
+              const w = p * 100;
+              const cls = 'iseg' + (tok === current.token ? ' hit' : (tok === topTok(current) && wrong ? ' bet' : ''));
+              return <div key={tok} className={cls} style={{ width: w + '%' }} title={tok + ' ' + w.toFixed(0) + '%'}>{w >= 12 ? tok : ''}</div>;
+            })}
+          </div>
+          <div className="istep-foot">model gave the real word “<b>{current.token}</b>” {(probOf(current) * 100).toFixed(0)}% of its belief
+            &nbsp;→&nbsp; −log₂({probOf(current)}) = <b>{curBits.toFixed(2)} bits</b>
+            {wrong && <span className="muted"> — a thin slice, because the model spent its confidence on “{topTok(current)}.”</span>}</div>
+        </div>
+      ) : (
+        <div className="gen-done">Whole file encoded — the next word was always read from the file, never sampled.
+          <div className="gen-final">Compressed size: <b>{totalAll.toFixed(1)} bits</b> for “{FILE.map((f) => f.token).join(' ')}”.</div>
+        </div>
+      )}
+
+      <div className="itotal">Bits spent: <b>{spent.toFixed(2)}</b>{!done && <span style={{ opacity: .7 }}> + {curBits.toFixed(2)} for this step</span>}</div>
+
+      <div className="row" style={{ marginTop: '1rem' }}>
+        {!done
+          ? <button onClick={() => setStep(step + 1)}>▶ Encode “{current.token}” → {curBits.toFixed(2)} bits</button>
+          : <button onClick={() => setStep(0)}>↺ Start over</button>}
+        <span className="muted">{done ? `Total: ${totalAll.toFixed(1)} bits` : `${step} of ${N} tokens encoded`}</span>
+      </div>
+
+      <p className="muted" style={{ marginTop: '.85rem' }}>Watch the bars: when the model guesses well the real word gets a <b>fat blue slice</b> → ~1 bit (“the,” “sat”).
+        When it's <b>confident but wrong</b>, the real word is a <b>tiny blue sliver next to a big amber bar</b> — like the ending, where the model was 70%
+        sure of “mat” but the file said “llama” (2%), costing <b>5.6 bits by itself</b>, the single priciest token. The compressed size is nothing but the sum
+        of these surprises — exactly what the real tool below measures, with GPT-2 predicting over a 50,257-word vocabulary.</p>
+    </div>
+  );
+}
+
+// Standalone teaching diagram (hand-picked numbers, NOT the real model). Shows,
+// step by step, that a prediction is a 100%-wide distribution over the whole
+// vocabulary, that we pay −log2 of the slice given to the token that ACTUALLY
+// occurs, and that "confident but wrong" is the most expensive case of all —
+// because piling belief on one word starves every other word, including the
+// one reality picks.
+function Intuition() {
+  const [tab, setTab] = useState('good');
+  const VOCAB = ['the', 'cat', 'sat', 'on', 'mat'];
+  const CONTEXTS = ['The', 'The cat', 'The cat sat'];
+  const ACTUALS = ['cat', 'sat', 'on'];
+
+  const uni = () => { const p = {}; VOCAB.forEach((t) => (p[t] = 1 / VOCAB.length)); return p; };
+  const bet = (b) => { const p = {}; VOCAB.forEach((t) => (p[t] = 0.025)); p[b] = 0.9; return p; };
+
+  const SCENARIOS = {
+    good: {
+      label: 'Good guesses',
+      blurb: 'The model puts most of its 100% right on the word that actually comes next. The real word gets a fat slice → tiny surprise → few bits.',
+      dists: [
+        { the: 0.15, cat: 0.50, sat: 0.10, on: 0.15, mat: 0.10 },
+        { the: 0.10, cat: 0.15, sat: 0.50, on: 0.15, mat: 0.10 },
+        { the: 0.20, cat: 0.15, sat: 0.15, on: 0.25, mat: 0.25 },
+      ],
+      bets: null,
+    },
+    unsure: {
+      label: 'Unsure (spread thin)',
+      blurb: 'The model has no idea, so it spreads its 100% evenly across all 5 words. The real word gets only 1/5 = 20% → more bits every step. Honest uncertainty is moderately expensive.',
+      dists: [uni(), uni(), uni()],
+      bets: null,
+    },
+    wrong: {
+      label: 'Confident but WRONG',
+      blurb: 'The model slams 90% onto ONE word each step — the wrong one. That leaves just 2.5% for the word that actually comes. It literally cannot also bet 90% on the right word: the bar is only 100% wide.',
+      dists: [bet('the'), bet('mat'), bet('the')],
+      bets: ['the', 'mat', 'the'],
+    },
+  };
+  const order = ['good', 'unsure', 'wrong'];
+  const bits = (p) => -Math.log2(p);
+  const totalOf = (k) => ACTUALS.reduce((s, a, i) => s + bits(SCENARIOS[k].dists[i][a]), 0);
+  const cur = SCENARIOS[tab];
+
+  return (
+    <div className="intuition">
+      <h2>How LLM compression works — an illustration</h2>
+      <p className="muted">Hand-picked numbers, not the real model. Each <b>bar is one prediction step</b>: the model splits
+        <b> exactly 100%</b> of its belief across the whole vocabulary. <span style={{ color: '#2563eb', fontWeight: 700 }}>Blue</span> =
+        the slice it gave the word that <em>actually</em> came next. That step's cost = −log₂(blue slice).</p>
+
+      <div className="itabs">
+        {order.map((k) => (
+          <button key={k} className={'itab' + (k === tab ? ' active' : '')} onClick={() => setTab(k)}>{SCENARIOS[k].label}</button>
+        ))}
+      </div>
+
+      <p className="iblurb">{cur.blurb}</p>
+
+      {ACTUALS.map((actual, i) => {
+        const dist = cur.dists[i];
+        const p = dist[actual];
+        const pct = +(p * 100).toFixed(1);
+        return (
+          <div className="istep" key={i}>
+            <div className="istep-head">Step {i + 1} — context “{CONTEXTS[i]} …” &nbsp;→&nbsp; actual next word: <span className="actual">{actual}</span></div>
+            <div className="ibar">
+              {VOCAB.map((tok) => {
+                const w = dist[tok] * 100;
+                const cls = 'iseg' + (tok === actual ? ' hit' : (cur.bets && cur.bets[i] === tok ? ' bet' : ''));
+                return <div key={tok} className={cls} style={{ width: w + '%' }} title={tok + ' ' + w.toFixed(1) + '%'}>{w >= 12 ? tok : ''}</div>;
+              })}
+            </div>
+            <div className="istep-foot">model gave “<b>{actual}</b>” {pct}% of its belief &nbsp;→&nbsp; −log₂({+p.toFixed(3)}) = <b>{bits(p).toFixed(2)} bits</b></div>
+          </div>
+        );
+      })}
+
+      <div className="itotal">Whole document ({ACTUALS.length} words), added up: <b>{totalOf(tab).toFixed(1)} bits</b></div>
+
+      <div className="icompare">
+        {order.map((k) => (
+          <div key={k} className={'icompare-item' + (k === tab ? ' active' : '')}>
+            <div className="ic-label">{SCENARIOS[k].label}</div>
+            <div className="ic-bits">{totalOf(k).toFixed(1)} bits</div>
+          </div>
+        ))}
+      </div>
+      <p className="muted" style={{ marginTop: '.65rem' }}>Same three words every time — only the guesses change. The trap:
+        <b> “confidently wrong” costs far more than “honestly unsure,”</b> because a 90% bet on the wrong word leaves the real
+        word almost nothing. And you can't dodge it by being confident about everything — there's only 100% to go around.</p>
+    </div>
+  );
+}
+
+// Small reference: maps a "surprise" level (emoji) to the probability the model
+// gave the real word and the resulting bit cost. Bits = −log2(probability), so
+// each row's probability is exactly 2^(−bits).
+function SurpriseGuide() {
+  const LEVELS = [
+    { emoji: '😌', label: 'Saw it coming', prob: '~50%', bits: 1, color: '#16a34a' },
+    { emoji: '🙂', label: 'Mildly surprised', prob: '~25%', bits: 2, color: '#65a30d' },
+    { emoji: '😮', label: 'Surprised', prob: '~12%', bits: 3, color: '#ca8a04' },
+    { emoji: '😲', label: 'Very surprised', prob: '~6%', bits: 4, color: '#ea580c' },
+    { emoji: '🤯', label: 'Shocked', prob: '~1.5%', bits: 6, color: '#dc2626' },
+  ];
+  const MAX = 6;
+  return (
+    <div className="intuition">
+      <h2>A quick guide to “surprise”</h2>
+      <p className="muted">Every bit in the compressed file is just surprise. The less likely the model thought the real word was,
+        the more surprised it is — and the more bits it pays. That's the entire relationship: <b>bits = −log₂(probability)</b>.</p>
+      <div className="sg-rows">
+        {LEVELS.map((l, i) => (
+          <div className="sg-row" key={i}>
+            <span className="sg-emoji">{l.emoji}</span>
+            <span className="sg-label">{l.label}<br /><span className="sg-sub">model gave it {l.prob}</span></span>
+            <div className="sg-track"><div className="sg-bar" style={{ width: (l.bits / MAX * 100) + '%', background: l.color }} /></div>
+            <span className="sg-bits">{l.bits} bit{l.bits > 1 ? 's' : ''}</span>
+          </div>
+        ))}
+      </div>
+      <p className="muted" style={{ marginTop: '.7rem' }}>A fluent, predictable word is nearly free; a shocking one costs a small fortune. That's
+        why natural, predictable text compresses so well — and why random gibberish barely compresses at all.</p>
+    </div>
+  );
+}
+
+function App() {
+  const [text, setText] = useState(SAMPLE);
+  const [status, setStatus] = useState('idle'); // idle | loading | compressing
+  const [progress, setProgress] = useState(0);
+  const [progressLabel, setProgressLabel] = useState('');
+  const [results, setResults] = useState(null);
+  const [error, setError] = useState('');
+
+  const onProgress = useCallback((data) => {
+    // transformers.js emits {status, file, loaded, total, progress} per shard.
+    if (data.status === 'progress' && data.total) {
+      setProgressLabel('Downloading ' + data.file);
+      setProgress(Math.round((data.loaded / data.total) * 100));
+    } else if (data.status === 'ready' || data.status === 'done') {
+      setProgress(100);
+    }
+  }, []);
+
+  const compress = useCallback(async () => {
+    const input = text;
+    if (!input.trim()) { setError('Enter some text to compress.'); return; }
+    setError('');
+    setResults(null);
+    try {
+      // 1. Ensure the model is loaded (downloads + shows progress on first use).
+      if (!_cache) { setStatus('loading'); setProgress(0); setProgressLabel('Loading GPT-2 (~250 MB, first run only)…'); }
+      await loadModel(onProgress);
+      // 2. Run the forward pass + arithmetic coding + temperature sweep. Yield
+      //    once so React paints the "Compressing…" label before the sync work.
+      setStatus('compressing');
+      await new Promise((r) => setTimeout(r, 20));
+      const llm = await runLLM(input);
+      const gz = await gzipBytes(llm.effectiveText);
+      // gzip's fixed format overhead (10-byte header + 8-byte trailer + empty
+      // block) — measured, not guessed, by gzipping an empty input.
+      const gzOverhead = await gzipBytes('');
+      const originalBytes = new TextEncoder().encode(llm.effectiveText).length;
+      const charCount = llm.effectiveText.length;
+      setResults({
+        charCount,
+        truncated: llm.truncated,
+        tokenCount: llm.tokenCount,
+        idealBits: llm.idealBits,
+        sweep: llm.sweep,
+        llm: { bits: llm.bits, originalBytes, modelBytes: llm.modelBytes, modelBytesEstimated: llm.modelBytesEstimated },
+        gzip: { bits: gz * 8, originalBytes, overheadBytes: gzOverhead },
+      });
+    } catch (e) {
+      console.error(e);
+      setError('Failed: ' + (e && e.message ? e.message : String(e)));
+    } finally {
+      setStatus('idle');
+    }
+  }, [text, onProgress]);
+
+  const busy = status !== 'idle';
+  const llmWins = results && results.llm.bits < results.gzip.bits;
+
+  return (
+    <div className="wrap">
+      <h1>LLM vs gzip: how small can text go?</h1>
+      <p className="sub">GPT-2 (running in your browser) predicts each token; an arithmetic coder
+        turns those predictions into bits. Compared head-to-head with native gzip.</p>
+
+      <Generation />
+
+      <Compression />
+
+      <Intuition />
+
+      <SurpriseGuide />
+
+      <textarea value={text} onChange={(e) => setText(e.target.value)}
+        placeholder="Paste some natural-language text…" />
+
+      <div className="row">
+        <button onClick={compress} disabled={busy}>
+          {status === 'loading' ? 'Loading model…' : status === 'compressing' ? 'Compressing…' : 'Compress'}
+        </button>
+        <span className="muted">Runs GPT-2 + gzip on the text above.</span>
+      </div>
+
+      {status === 'loading' && (
+        <div>
+          <div className="muted">{progressLabel} {progress ? progress + '%' : ''}</div>
+          <div className="progress"><div style={{ width: progress + '%' }} /></div>
+        </div>
+      )}
+
+      {error && <div className="err">{error}</div>}
+
+      {results && (
+        <div>
+          <div className="cards">
+            <StatCard title="GPT-2 + arithmetic coding" r={results.llm} win={llmWins} charCount={results.charCount} />
+            <StatCard title="gzip (CompressionStream)" r={results.gzip} win={!llmWins} charCount={results.charCount} />
+          </div>
+
+          <Bars llm={results.llm} gzip={results.gzip} />
+
+          <TrueCost llm={results.llm} gzip={results.gzip} />
+
+          {results.sweep && <TemperatureChart sweep={results.sweep} />}
+
+          <p className="muted" style={{ marginTop: '1rem' }}>
+            {results.tokenCount} tokens · {results.charCount} chars ·
+            GPT-2 ideal (−log₂p) ≈ {Math.ceil(results.idealBits / 8).toLocaleString()} B
+            {results.truncated && ` · input truncated to the first ${MAX_TOKENS} tokens for the comparison`}
+          </p>
+        </div>
+      )}
+
+      <div className="note">
+        On natural-language text GPT-2 almost always produces a <strong>smaller</strong> compressed
+        size than gzip — good next-token prediction <em>is</em> good compression. But it isn't used to
+        replace gzip in practice: it's orders of magnitude slower and requires shipping a ~250 MB model,
+        whereas gzip is tiny, instant, and everywhere. This demo trades all of that away just to make
+        the size difference visible. Try short vs. long, prose vs. code, or English vs. random strings.
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
